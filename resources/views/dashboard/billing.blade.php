@@ -37,7 +37,21 @@
                         <td>{{ $invoice->rental?->room?->room_number ?? '-' }}</td>
                         <td>{{ $invoice->due_date->format('d M Y') }}@if ($invoice->status === 'overdue')<small class="danger-text">Terlambat {{ $invoice->daysOverdue() }} hari</small>@elseif ($invoice->paid_at)<small>Lunas {{ $invoice->paid_at->format('d M Y') }}</small>@endif</td>
                         <td>{{ rupiah($invoice->amount) }}</td>
-                        <td class="{{ $invoice->late_fee > 0 ? 'danger-text' : '' }}">{{ $invoice->late_fee > 0 ? rupiah($invoice->late_fee) : '-' }}</td>
+                        <td class="{{ $invoice->late_fee > 0 ? 'danger-text' : '' }}">
+                            {{ $invoice->late_fee > 0 ? rupiah($invoice->late_fee) : '-' }}
+                            @if ($invoice->late_fee_adjusted)<small title="{{ $invoice->late_fee_note }}">Disesuaikan admin: {{ \Illuminate\Support\Str::limit($invoice->late_fee_note, 40) }}</small>@endif
+                            @if ($invoice->isRent() && $invoice->late_fee > 0 && $invoice->status !== 'paid')
+                                <details class="reject-box" @if ($errors->has('late_fee_note') && (int) old('invoice_id') === $invoice->id) open @endif>
+                                    <summary class="table-action">Sesuaikan denda</summary>
+                                    <form class="late-fee-form" method="POST" action="{{ route('billing.invoices.late-fee', $invoice) }}">@csrf @method('PATCH')
+                                        <input type="hidden" name="invoice_id" value="{{ $invoice->id }}">
+                                        <input name="late_fee" type="number" min="0" max="{{ (float) $invoice->late_fee }}" step="1000" value="0" aria-label="Denda baru" title="Denda baru (0 = hapus denda)">
+                                        <input name="late_fee_note" maxlength="255" minlength="5" placeholder="Alasan (wajib)" required aria-label="Alasan penyesuaian denda">
+                                        <button class="table-action" type="submit">Simpan</button>
+                                    </form>
+                                </details>
+                            @endif
+                        </td>
                         <td><b>{{ rupiah($invoice->totalDue()) }}</b></td>
                         <td><span class="status-badge {{ $invoice->statusTone() }}"><i></i>{{ $invoice->statusLabel() }}</span></td>
                         <td>@if (in_array($invoice->status, ['unpaid', 'overdue']))<a class="table-action" href="{{ route('billing.create', ['invoice' => $invoice->id]) }}">Catat bayar</a>@endif</td>
@@ -59,7 +73,7 @@
                     <tbody>
                     @forelse ($payments as $payment)
                         <tr>
-                            <td><b>{{ $payment->rental?->user?->name ?? '-' }}</b><small>Kamar {{ $payment->rental?->room?->room_number ?? '-' }}</small></td>
+                            <td><b>{{ $payment->rental?->user?->name ?? '-' }}</b><small>{{ $payment->reference() }} · Kamar {{ $payment->rental?->room?->room_number ?? '-' }}</small>@if ($payment->sender_name)<small>Pengirim: {{ $payment->sender_name }}{{ $payment->sender_bank ? ' ('.$payment->sender_bank.')' : '' }}</small>@endif</td>
                             <td>{{ $payment->invoice?->invoice_number ?? '-' }}<small>{{ $payment->invoice && ! $payment->invoice->isRent() ? $payment->invoice->label() : $payment->total_months_paid.' bulan sewa' }}</small></td>
                             <td><b>{{ rupiah($payment->amount) }}</b>@if ($payment->proof_image)<small><a class="text-link" href="{{ asset('storage/'.$payment->proof_image) }}" target="_blank" rel="noopener">Lihat bukti</a></small>@endif</td>
                             <td>{{ $payment->payment_date?->format('d M Y') }}</td>

@@ -68,29 +68,72 @@
                         @if ($rental->user?->emergency_contact)<small>Kontak darurat: {{ $rental->user->emergency_contact }}</small>@endif
                     </div>
                 </div>
+                @if ($rental->isUpcoming())
+                    <div class="flash-message" style="margin:0 0 12px">Kamar ini sudah <b>dipesan</b> dan dikunci untuk penghuni lain. Penghuni mulai menempati pada {{ $rental->start_date->translatedFormat('d M Y') }}.</div>
+                @endif
                 <dl class="period-grid">
-                    <div><dt>Mulai sewa</dt><dd>{{ $rental->start_date->translatedFormat('d M Y') }}</dd></div>
-                    <div><dt>Berakhir</dt><dd>{{ $rental->endLabel() }}</dd></div>
-                    <div><dt>Lama tinggal</dt><dd>{{ $rental->durationLabel() }}</dd></div>
-                    <div><dt>Siklus bayar</dt><dd>{{ $rental->billingCycleLabel() }}</dd></div>
+                    <div><dt>Periode kontrak</dt><dd>{{ $rental->periodLabel() }}</dd></div>
+                    <div><dt>Durasi kontrak</dt><dd>{{ $rental->contractLabel() }}</dd></div>
+                    <div><dt>Sudah menempati</dt><dd>{{ $rental->durationLabel() }}</dd></div>
                     <div><dt>Sisa masa sewa</dt><dd class="{{ ($rental->remainingDays() ?? 99) <= 30 ? 'warning-text' : '' }}">{{ $rental->remainingLabel() ?? 'Tidak ditentukan' }}</dd></div>
+                    <div><dt>Siklus bayar</dt><dd>{{ $rental->billingCycleLabel() }}<small class="field-hint">tiap tagihan = {{ (int) $rental->billing_cycle }} bulan sewa</small></dd></div>
                     <div><dt>Lunas sampai</dt><dd>{{ $paidThrough ? $paidThrough->translatedFormat('d M Y') : 'Belum ada pembayaran' }}</dd></div>
                     <div><dt>Tagihan belum lunas</dt><dd class="{{ $outstanding->isNotEmpty() ? 'danger-text' : '' }}">{{ $outstanding->isNotEmpty() ? $outstanding->count().' tagihan · '.rupiah($outstanding->sum(fn ($i) => $i->totalDue())) : 'Tidak ada' }}</dd></div>
                 </dl>
                 <div class="tenant-actions">
                 <form class="cycle-form" method="POST" action="{{ route('rentals.billing-cycle', $rental) }}">@csrf @method('PATCH')
                     <select name="billing_cycle" aria-label="Siklus bayar">
-                        @foreach (\App\Models\Rental::BILLING_CYCLES as $months => $label)
+                        @foreach ($cycleOptions as $months => $label)
                             <option value="{{ $months }}" @selected((int) $rental->billing_cycle === $months)>{{ $label }}</option>
                         @endforeach
                     </select>
-                    <button class="button button-secondary" type="submit" title="Berlaku untuk tagihan berikutnya"><span class="material-symbols-outlined">event_repeat</span>Ubah Siklus</button>
+                    <button class="button button-secondary" type="submit" title="Berlaku untuk tagihan berikutnya. Pilihan dibatasi sisa masa kontrak."><span class="material-symbols-outlined">event_repeat</span>Ubah Siklus</button>
                 </form>
-                <form method="POST" action="{{ route('rentals.checkout', $rental) }}" onsubmit="return confirm('Proses check-out {{ addslashes($rental->user?->name ?? '') }} dari Kamar {{ $room->room_number }}?')">
-                    @csrf @method('PATCH')
-                    <button class="button button-secondary" type="submit"><span class="material-symbols-outlined">logout</span>Check-out Penghuni</button>
-                </form>
+                @if ($rental->isUpcoming())
+                    <form method="POST" action="{{ route('rentals.checkout', $rental) }}" onsubmit="return confirm('Batalkan booking {{ addslashes($rental->user?->name ?? '') }} untuk Kamar {{ $room->room_number }}? Kamar akan kembali Tersedia.')">
+                        @csrf @method('PATCH')
+                        <button class="button button-secondary" type="submit"><span class="material-symbols-outlined">event_busy</span>Batalkan Booking</button>
+                    </form>
+                @else
+                    <form method="POST" action="{{ route('rentals.checkout', $rental) }}" onsubmit="return confirm('Proses check-out {{ addslashes($rental->user?->name ?? '') }} dari Kamar {{ $room->room_number }}?')">
+                        @csrf @method('PATCH')
+                        <button class="button button-secondary" type="submit"><span class="material-symbols-outlined">logout</span>Check-out Penghuni</button>
+                    </form>
+                @endif
                 </div>
+                @if ((int) $rental->billing_cycle > 1 || count($cycleOptions) < count(\App\Models\Rental::BILLING_CYCLES))
+                    <p class="empty-note">Pilihan siklus bayar dibatasi sisa masa kontrak{{ $rental->end_date ? '' : ' (kontrak tanpa tanggal akhir hanya bulanan)' }}, agar penghuni tidak membayar untuk bulan setelah ia keluar.</p>
+                @endif
+
+                <details class="detail-subform" @if ($errors->has('to_room_id') || $errors->has('reason')) open @endif>
+                    <summary><span class="material-symbols-outlined" style="vertical-align:middle;font-size:18px">swap_horiz</span> Pindahkan penghuni ke kamar lain (kasus khusus)</summary>
+                    <p class="empty-note">Gunakan bila kamar ini bermasalah (mis. bocor atau AC rusak) dan penghuni perlu dipindahkan sementara/permanen. Kontrak, tagihan, dan riwayat pembayaran tetap terbawa; tagihan berikutnya memakai tarif kamar baru.</p>
+                    @if ($transferRooms->isEmpty())
+                        <p class="empty-note">Tidak ada kamar lain yang berstatus Tersedia.</p>
+                    @else
+                        <form method="POST" action="{{ route('rentals.transfer', $rental) }}" onsubmit="return confirm('Pindahkan {{ addslashes($rental->user?->name ?? '') }} ke kamar yang dipilih?')">
+                            @csrf @method('PATCH')
+                            <label>Kamar tujuan
+                                <select name="to_room_id" required>
+                                    <option value="">Pilih kamar</option>
+                                    @foreach ($transferRooms as $target)
+                                        <option value="{{ $target->id }}" @selected((int) old('to_room_id') === $target->id)>Kamar {{ $target->room_number }} · {{ $target->roomType?->name ?? 'Tanpa tipe' }} · {{ rupiah($target->price) }}</option>
+                                    @endforeach
+                                </select>
+                            </label>
+                            <label>Status Kamar {{ $room->room_number }} setelah ditinggal
+                                <select name="old_room_status">
+                                    <option value="maintenance" @selected(old('old_room_status', 'maintenance') === 'maintenance')>Perbaikan</option>
+                                    <option value="available" @selected(old('old_room_status') === 'available')>Tersedia</option>
+                                </select>
+                            </label>
+                            <label style="grid-column:1/-1">Alasan
+                                <input name="reason" value="{{ old('reason') }}" maxlength="255" placeholder="Contoh: atap bocor, perlu perbaikan 2 minggu" required>
+                            </label>
+                            <div class="form-actions"><button class="button button-primary" type="submit"><span class="material-symbols-outlined">swap_horiz</span>Pindahkan Penghuni</button></div>
+                        </form>
+                    @endif
+                </details>
             </div>
         @elseif ($room->status === 'available')
             <p class="empty-note">Kamar kosong dan siap dihuni.</p>
@@ -104,7 +147,7 @@
         @if ($room->rentals->isNotEmpty())
             <div class="table-scroll">
                 <table class="compact-table">
-                    <thead><tr><th>Penyewa</th><th>Mulai</th><th>Selesai</th><th>Durasi</th><th>Status</th></tr></thead>
+                    <thead><tr><th>Penyewa</th><th>Mulai</th><th>Selesai</th><th>Lama menempati</th><th>Status</th></tr></thead>
                     <tbody>
                     @foreach ($room->rentals as $history)
                         <tr>
@@ -112,7 +155,7 @@
                             <td>{{ $history->start_date->translatedFormat('d M Y') }}</td>
                             <td>{{ $history->endLabel() }}</td>
                             <td>{{ $history->durationLabel() }}</td>
-                            <td><span class="status-badge {{ $history->status === 'active' ? 'available' : ($history->status === 'cancelled' ? 'occupied' : 'neutral') }}"><i></i>{{ $history->statusLabel() }}</span></td>
+                            <td><span class="status-badge {{ $history->isUpcoming() ? 'reserved' : ($history->status === 'active' ? 'available' : ($history->status === 'cancelled' ? 'occupied' : 'neutral')) }}"><i></i>{{ $history->statusLabel() }}</span></td>
                         </tr>
                     @endforeach
                     </tbody>
@@ -122,6 +165,28 @@
             <p class="empty-note">Kamar ini belum pernah disewa.</p>
         @endif
     </section>
+
+    @if ($transfers->isNotEmpty())
+        <section class="detail-section">
+            <h3>Riwayat Pindah Kamar</h3>
+            <div class="table-scroll">
+                <table class="compact-table">
+                    <thead><tr><th>Tanggal</th><th>Penghuni</th><th>Dari</th><th>Ke</th><th>Alasan</th></tr></thead>
+                    <tbody>
+                    @foreach ($transfers as $transfer)
+                        <tr>
+                            <td>{{ $transfer->transfer_date->translatedFormat('d M Y') }}</td>
+                            <td><b>{{ $transfer->rental?->user?->name ?? '-' }}</b></td>
+                            <td>Kamar {{ $transfer->fromRoom?->room_number ?? '-' }}</td>
+                            <td>Kamar {{ $transfer->toRoom?->room_number ?? '-' }}</td>
+                            <td>{{ $transfer->reason }}@if ($transfer->creator)<small>oleh {{ $transfer->creator->name }}</small>@endif</td>
+                        </tr>
+                    @endforeach
+                    </tbody>
+                </table>
+            </div>
+        </section>
+    @endif
 
     @if ($complaints->isNotEmpty())
         <section class="detail-section">

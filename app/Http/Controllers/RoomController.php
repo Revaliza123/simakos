@@ -7,7 +7,9 @@ use App\Models\Invoice;
 use App\Models\Payment;
 use App\Models\Room;
 use App\Models\RoomPhoto;
+use App\Models\RoomTransfer;
 use App\Models\RoomType;
+use App\Services\BillingService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -85,6 +87,16 @@ class RoomController extends Controller
                 'open_complaints' => Complaint::whereIn('rental_id', $rentalIds)->where('status', '!=', 'resolved')->count(),
             ],
             'complaints' => Complaint::whereIn('rental_id', $rentalIds)->with('rental.user')->latest()->limit(5)->get(),
+            // Siklus bayar yang boleh dipilih: tidak melebihi sisa masa kontrak.
+            'cycleOptions' => $rental ? app(BillingService::class)->cycleOptionsFor($rental) : [],
+            // Kamar tujuan untuk pindah kamar (kasus khusus, mis. kamar bocor).
+            'transferRooms' => $rental
+                ? Room::with('roomType')->where('status', 'available')->whereKeyNot($room->id)->orderBy('room_number')->get()
+                : collect(),
+            'transfers' => RoomTransfer::with(['rental.user', 'fromRoom', 'toRoom', 'creator'])
+                ->where(fn ($q) => $q->where('from_room_id', $room->id)->orWhere('to_room_id', $room->id))
+                ->latest('transfer_date')->latest('id')
+                ->get(),
         ]);
     }
 

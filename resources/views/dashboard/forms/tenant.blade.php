@@ -1,7 +1,7 @@
 @extends('components.form-page')
 
 @section('form-content')
-    <div class="panel-heading"><div><h2>Penghuni Baru & Check-in</h2><p>Daftarkan akun penghuni sekaligus kontrak sewa. Status kamar otomatis menjadi Terisi.</p></div></div>
+    <div class="panel-heading"><div><h2>Penghuni Baru & Check-in</h2><p>Daftarkan akun penghuni sekaligus kontrak sewa. Kamar otomatis dikunci: Terisi bila mulai hari ini, Dipesan bila mulai di tanggal ke depan.</p></div></div>
     <form method="POST" action="{{ route('tenants.store') }}">@csrf
         <div class="form-grid">
             <label>Nama lengkap<input name="name" value="{{ old('name') }}" required></label>

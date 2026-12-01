@@ -37,16 +37,23 @@
                             </select>
                         </label>
                         <label data-months-field>Jumlah bulan sewa dibayar
-                            <select name="total_months_paid" id="total_months_paid" required>
-                                @foreach ($monthOptions as $months)
-                                    <option value="{{ $months }}" @selected((int) old('total_months_paid', $monthOptions[0]) === $months)>{{ $months }} bulan</option>
-                                @endforeach
+                            <select name="total_months_paid" id="total_months_paid">
+                                @forelse ($monthOptions as $months)
+                                    <option value="{{ $months }}" @selected((int) old('total_months_paid', $monthOptions[0]) === $months)>{{ $months }} bulan{{ $remainingMonths !== null && $months === $remainingMonths ? ' (lunasi sisa kontrak)' : '' }}</option>
+                                @empty
+                                    <option value="">Sewa sudah lunas sampai akhir kontrak</option>
+                                @endforelse
                             </select>
+                            @if ($remainingMonths !== null)
+                                <small class="field-hint">Sisa kontrak yang belum dibayar: {{ $remainingMonths }} bulan (berakhir {{ $rental->endLabel() }}).</small>
+                            @endif
                         </label>
                         <label>Nominal transfer<input id="amount_preview" value="" readonly></label>
+                        <label>Nama pemilik rekening pengirim<input name="sender_name" value="{{ old('sender_name', $tenant['name']) }}" maxlength="100" required></label>
+                        <label>Bank / e-wallet pengirim<input name="sender_bank" value="{{ old('sender_bank') }}" maxlength="50" placeholder="Contoh: BCA, Mandiri, DANA"></label>
                         <label style="grid-column:1/-1">Bukti transfer<input name="proof_image" type="file" accept=".jpg,.jpeg,.png,image/jpeg,image/png" required></label>
                     </div>
-                    <p class="empty-note">Siklus bayar sewa Anda: <b>{{ $rental->billingCycleLabel() }}</b>. Nominal dihitung sistem: tagihan yang tercakup (termasuk denda sewa bila terlambat), ditambah sewa periode berikutnya bila bayar di muka. Tagihan lain dibayar sesuai nominal tagihannya.</p>
+                    <p class="empty-note">Siklus bayar sewa Anda: <b>{{ $rental->billingCycleLabel() }}</b>. Nominal dihitung sistem: tagihan yang tercakup (termasuk denda sewa bila terlambat), ditambah sewa periode berikutnya bila bayar di muka, dan tidak bisa melebihi sisa masa kontrak. Tagihan lain dibayar sesuai nominal tagihannya. Nama pengirim dipakai admin untuk mencocokkan bukti dengan mutasi rekening; satu bukti transfer hanya bisa dipakai untuk satu pembayaran.</p>
                     <div class="form-actions"><button class="button button-primary" type="submit"><span class="material-symbols-outlined">upload</span>Kirim Bukti Pembayaran</button></div>
                 </form>
                 <script>
@@ -83,7 +90,7 @@
                     <tbody>
                     @forelse ($payments as $payment)
                         <tr>
-                            <td>{{ $payment->payment_date?->translatedFormat('d M Y') }}<small>{{ $payment->invoice && ! $payment->invoice->isRent() ? $payment->invoice->label() : $payment->total_months_paid.' bulan sewa' }}{{ $payment->invoice ? ' · '.$payment->invoice->invoice_number : '' }}</small></td>
+                            <td>{{ $payment->payment_date?->translatedFormat('d M Y') }}<small>{{ $payment->reference() }}</small><small>{{ $payment->invoice && ! $payment->invoice->isRent() ? $payment->invoice->label() : $payment->total_months_paid.' bulan sewa' }}{{ $payment->invoice ? ' · '.$payment->invoice->invoice_number : '' }}</small></td>
                             <td><b>{{ rupiah($payment->amount) }}</b>@if ($payment->proof_image)<small><a class="text-link" href="{{ asset('storage/'.$payment->proof_image) }}" target="_blank" rel="noopener">Lihat bukti</a></small>@endif</td>
                             <td><span class="status-badge {{ $payment->status === 'approved' ? 'available' : ($payment->status === 'rejected' ? 'occupied' : 'maintenance') }}"><i></i>{{ ['pending' => 'Menunggu Validasi', 'approved' => 'Lunas', 'rejected' => 'Ditolak'][$payment->status] ?? $payment->status }}</span>@if ($payment->status === 'rejected' && $payment->admin_notes)<small class="danger-text">Alasan: {{ $payment->admin_notes }} — silakan unggah ulang bukti yang sah.</small>@endif</td>
                         </tr>

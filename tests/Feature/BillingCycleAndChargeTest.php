@@ -98,10 +98,10 @@ class BillingCycleAndChargeTest extends TestCase
         $invoice = Invoice::sole();
 
         // Pilihan bulan harus kelipatan siklus.
-        $this->post(route('tenant.payments.store'), ['invoice_id' => $invoice->id, 'total_months_paid' => 1, 'proof_image' => UploadedFile::fake()->image('a.jpg')])
+        $this->post(route('tenant.payments.store'), ['invoice_id' => $invoice->id, 'total_months_paid' => 1, 'sender_name' => 'Penghuni Uji', 'proof_image' => UploadedFile::fake()->image('a.jpg')])
             ->assertSessionHasErrors('total_months_paid');
 
-        $this->post(route('tenant.payments.store'), ['invoice_id' => $invoice->id, 'total_months_paid' => 12, 'proof_image' => UploadedFile::fake()->image('a.jpg')])
+        $this->post(route('tenant.payments.store'), ['invoice_id' => $invoice->id, 'total_months_paid' => 12, 'sender_name' => 'Penghuni Uji', 'proof_image' => UploadedFile::fake()->image('a.jpg')])
             ->assertSessionHasNoErrors();
         $payment = Payment::sole();
         $this->assertEquals(12000000, $payment->amount);
@@ -117,15 +117,17 @@ class BillingCycleAndChargeTest extends TestCase
         $room = Room::create(['room_number' => 'B1', 'price' => 1000000, 'status' => 'available']);
         $this->actingAs($this->admin)->post(route('tenants.store'), [
             'name' => 'Tono', 'email' => 'tono@example.com', 'password' => 'password-aman', 'password_confirmation' => 'password-aman',
-            'room_id' => $room->id, 'start_date' => '2026-11-01', 'duration_months' => 12, 'billing_cycle' => 3,
+            'room_id' => $room->id, 'start_date' => '2026-11-05', 'duration_months' => 12, 'billing_cycle' => 3,
         ])->assertSessionHasNoErrors();
 
         $rental = Rental::sole();
         $this->assertSame(3, $rental->billing_cycle);
         $this->assertSame(3, Invoice::sole()->period_months);
 
-        $this->patch(route('rentals.billing-cycle', $rental), ['billing_cycle' => 12])->assertSessionHasNoErrors();
-        $this->assertSame(12, $rental->fresh()->billing_cycle);
+        // Kontrak 12 bulan, 3 bulan pertama sudah ditagih: sisa 9 bulan → siklus 12 bulan ditolak, 6 bulan boleh.
+        $this->patch(route('rentals.billing-cycle', $rental), ['billing_cycle' => 12])->assertSessionHasErrors('billing_cycle');
+        $this->patch(route('rentals.billing-cycle', $rental), ['billing_cycle' => 6])->assertSessionHasNoErrors();
+        $this->assertSame(6, $rental->fresh()->billing_cycle);
         $this->patch(route('rentals.billing-cycle', $rental), ['billing_cycle' => 5])->assertSessionHasErrors('billing_cycle');
     }
 
@@ -193,7 +195,7 @@ class BillingCycleAndChargeTest extends TestCase
 
         // Penghuni membayar tagihan lain: nominal = tagihan tersebut, hanya tagihan itu yang lunas.
         $this->actingAs($rental->user)->post(route('tenant.payments.store'), [
-            'invoice_id' => $chargeInvoice->id, 'total_months_paid' => 1, 'proof_image' => UploadedFile::fake()->image('a.jpg'),
+            'invoice_id' => $chargeInvoice->id, 'total_months_paid' => 1, 'sender_name' => 'Penghuni Uji', 'proof_image' => UploadedFile::fake()->image('a.jpg'),
         ])->assertSessionHasNoErrors();
         $payment = Payment::sole();
         $this->assertEquals(75000, $payment->amount);

@@ -25,7 +25,7 @@
                         <span class="room-visual-empty material-symbols-outlined">bed</span>
                     @endif
                     <span class="room-number">Kamar {{ $room->room_number }}</span>
-                    <span class="status-badge {{ $room->status }}"><i></i>{{ $room->statusLabel() }}</span>
+                    <span class="status-badge {{ $room->statusTone() }}"><i></i>{{ $room->statusLabel() }}</span>
                     <span class="floor-label">{{ $room->floorLabel() }}@if ($room->sizeLabel()) · {{ $room->sizeLabel() }}@endif</span>
                     @if ($room->photos->count() > 1)
                         <span class="photo-count"><span class="material-symbols-outlined">photo_library</span>{{ $room->photos->count() }}</span>
@@ -34,11 +34,11 @@
                 <div class="room-body">
                     <div><h3>{{ $room->roomType?->name ?? 'Tanpa tipe' }}</h3><strong class="room-price">{{ rupiah($room->price) }} <small>/bulan</small></strong></div>
                     <div class="room-tenant">
-                        <span class="tenant-icon"><span class="material-symbols-outlined">{{ $room->status === 'available' ? 'verified' : ($room->status === 'maintenance' ? 'build' : 'person') }}</span></span>
+                        <span class="tenant-icon"><span class="material-symbols-outlined">{{ $room->status === 'available' ? 'verified' : ($room->status === 'maintenance' ? 'build' : ($room->isReserved() ? 'event_available' : 'person')) }}</span></span>
                         <span>
                             <b>{{ $rental?->user?->name ?? ($room->status === 'available' ? 'Siap huni' : ($room->status === 'maintenance' ? 'Sedang perbaikan' : 'Belum ada data penghuni')) }}</b>
                             @if ($rental)
-                                <small>{{ $rental->periodLabel() }}</small>
+                                <small>{{ $rental->periodLabel() }}{{ $rental->isUpcoming() ? ' · Dipesan' : '' }}</small>
                                 @if ($rental->remainingLabel())
                                     <small class="remaining {{ ($rental->remainingDays() ?? 99) <= 30 ? 'soon' : '' }}">{{ $rental->remainingLabel() }}</small>
                                 @endif

@@ -51,9 +51,34 @@ class Room extends Model
         return $this->hasMany(RoomPhoto::class)->orderBy('sort_order')->orderBy('id');
     }
 
+    /**
+     * Kamar sudah dibooking untuk tanggal ke depan. Di database statusnya tetap "occupied"
+     * (terkunci, tidak bisa dipilih penghuni lain), tetapi ditampilkan sebagai "Dipesan".
+     */
+    public function isReserved(): bool
+    {
+        if ($this->status !== 'occupied') {
+            return false;
+        }
+
+        $rental = $this->relationLoaded('activeRental') ? $this->activeRental : $this->activeRental()->first();
+
+        return (bool) $rental?->isUpcoming();
+    }
+
     public function statusLabel(): string
     {
+        if ($this->isReserved()) {
+            return 'Dipesan';
+        }
+
         return self::STATUS_LABELS[$this->status] ?? ucfirst((string) $this->status);
+    }
+
+    /** Kelas warna badge status: "reserved" (ungu) untuk kamar yang sudah dibooking. */
+    public function statusTone(): string
+    {
+        return $this->isReserved() ? 'reserved' : (string) $this->status;
     }
 
     public function coverPhoto(): ?RoomPhoto

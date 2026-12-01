@@ -6,6 +6,7 @@ use App\Http\Controllers\ComplaintController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\FinanceController;
 use App\Http\Controllers\LandingController;
+use App\Http\Controllers\PasswordResetController;
 use App\Http\Controllers\RentalController;
 use App\Http\Controllers\RoomController;
 use App\Http\Controllers\RoomTypeController;
@@ -23,6 +24,12 @@ Route::middleware('guest')->group(function (): void {
     Route::post('/login', [AuthController::class, 'login'])->middleware('throttle:5,1')->name('login.store');
     Route::get('/register', [AuthController::class, 'showRegistration'])->name('register');
     Route::post('/register', [AuthController::class, 'register'])->middleware('throttle:5,1')->name('register.store');
+
+    // Lupa password: link reset dikirim ke email terdaftar (MAIL_MAILER=log saat lokal → lihat storage/logs/laravel.log).
+    Route::get('/forgot-password', [PasswordResetController::class, 'request'])->name('password.request');
+    Route::post('/forgot-password', [PasswordResetController::class, 'email'])->middleware('throttle:5,1')->name('password.email');
+    Route::get('/reset-password/{token}', [PasswordResetController::class, 'edit'])->name('password.reset');
+    Route::post('/reset-password', [PasswordResetController::class, 'update'])->middleware('throttle:5,1')->name('password.update');
 });
 
 Route::post('/logout', [AuthController::class, 'logout'])->middleware('auth')->name('logout');
@@ -56,6 +63,7 @@ Route::prefix('admin')->middleware(['auth', 'role:admin'])->group(function (): v
     Route::post('/rentals', [RentalController::class, 'store'])->name('rentals.store');
     Route::patch('/rentals/{rental}/billing-cycle', [RentalController::class, 'updateBillingCycle'])->name('rentals.billing-cycle');
     Route::patch('/rentals/{rental}/checkout', [RentalController::class, 'checkout'])->name('rentals.checkout');
+    Route::patch('/rentals/{rental}/transfer', [RentalController::class, 'transferRoom'])->name('rentals.transfer');
     Route::get('/tenants/create', [RentalController::class, 'createTenant'])->name('tenants.create');
     Route::post('/tenants', [RentalController::class, 'storeTenant'])->name('tenants.store');
 
@@ -72,6 +80,7 @@ Route::prefix('admin')->middleware(['auth', 'role:admin'])->group(function (): v
     Route::get('/billing/export', [FinanceController::class, 'exportBilling'])->name('billing.export');
     Route::patch('/billing/payments/{payment}/approve', [FinanceController::class, 'approvePayment'])->name('billing.payments.approve');
     Route::patch('/billing/payments/{payment}/reject', [FinanceController::class, 'rejectPayment'])->name('billing.payments.reject');
+    Route::patch('/billing/invoices/{invoice}/late-fee', [FinanceController::class, 'adjustLateFee'])->name('billing.invoices.late-fee');
 
     // UC-08 Pengeluaran (FR-10)
     Route::get('/expenses', [FinanceController::class, 'expenses'])->name('expenses');

@@ -10,7 +10,13 @@ class Payment extends Model
 {
     use HasFactory;
 
-    protected $fillable = ['rental_id', 'invoice_id', 'amount', 'total_months_paid', 'payment_date', 'proof_image', 'status', 'admin_notes'];
+    protected $fillable = ['rental_id', 'invoice_id', 'amount', 'total_months_paid', 'payment_date', 'proof_image', 'sender_name', 'sender_bank', 'proof_hash', 'status', 'admin_notes'];
+
+    /** Kode unik pembayaran untuk dicocokkan admin dengan mutasi rekening, mis. "PAY-000123". */
+    public function reference(): string
+    {
+        return sprintf('PAY-%06d', $this->id);
+    }
 
     protected function casts(): array
     {

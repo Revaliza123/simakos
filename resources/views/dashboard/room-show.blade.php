@@ -4,7 +4,7 @@
     <div class="page-heading">
         <div>
             <span class="eyebrow"><a href="{{ route('rooms') }}">SIMAKOS / ROOM MANAGEMENT</a> / KAMAR {{ strtoupper($room->room_number) }}</span>
-            <h1 class="room-title">Kamar {{ $room->room_number }} <span class="status-badge {{ $room->status }}"><i></i>{{ $room->statusLabel() }}</span></h1>
+            <h1 class="room-title">Kamar {{ $room->room_number }} <span class="status-badge {{ $room->statusTone() }}"><i></i>{{ $room->statusLabel() }}</span></h1>
             <p>{{ $room->roomType?->name ?? 'Tanpa tipe' }} · {{ $room->floor !== null ? $room->floorLabel() : 'Lantai -' }}{{ $room->sizeLabel() ? ' · '.$room->sizeLabel() : '' }}</p>
         </div>
         <div class="heading-actions">

@@ -21,10 +21,15 @@
                         <td><b>{{ $rental->user?->name ?? '-' }}</b><small>{{ $rental->user?->email }}{{ $rental->user?->phone_number ? ' · '.$rental->user->phone_number : '' }}</small></td>
                         <td><b>Kamar {{ $rental->room?->room_number ?? '-' }}</b><small>{{ $rental->room?->roomType?->name ?? 'Tanpa tipe' }}</small></td>
                         <td>{{ $rental->start_date->translatedFormat('d M Y') }}</td>
-                        <td>{{ $rental->end_date?->translatedFormat('d M Y') ?? 'Tidak ditentukan' }}<small>Bayar: {{ $rental->billingCycleLabel() }}</small></td>
-                        <td><span class="status-badge {{ $rental->status === 'active' ? 'available' : 'maintenance' }}"><i></i>{{ ['active' => 'Aktif', 'completed' => 'Selesai', 'cancelled' => 'Dibatalkan'][$rental->status] ?? $rental->status }}</span></td>
+                        <td>{{ $rental->end_date?->translatedFormat('d M Y') ?? 'Tidak ditentukan' }}<small>{{ $rental->contractLabel() }} · Bayar: {{ $rental->billingCycleLabel() }}</small></td>
+                        <td><span class="status-badge {{ $rental->isUpcoming() ? 'reserved' : ($rental->status === 'active' ? 'available' : 'maintenance') }}"><i></i>{{ $rental->statusLabel() }}</span></td>
                         <td>
-                            @if ($rental->status === 'active')
+                            @if ($rental->isUpcoming())
+                                <form class="inline-form" method="POST" action="{{ route('rentals.checkout', $rental) }}" onsubmit="return confirm('Batalkan booking {{ addslashes($rental->user?->name ?? '') }}? Kamar akan kembali berstatus Tersedia.')">
+                                    @csrf @method('PATCH')
+                                    <button class="table-action danger-text" type="submit">Batalkan booking</button>
+                                </form>
+                            @elseif ($rental->status === 'active')
                                 <form class="inline-form" method="POST" action="{{ route('rentals.checkout', $rental) }}" onsubmit="return confirm('Proses check-out {{ addslashes($rental->user?->name ?? '') }}? Kamar akan kembali berstatus Tersedia.')">
                                     @csrf @method('PATCH')
                                     <input name="checkout_date" type="date" value="{{ now()->format('Y-m-d') }}" min="{{ $rental->start_date->format('Y-m-d') }}" aria-label="Tanggal check-out">

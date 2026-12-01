@@ -151,12 +151,94 @@ class BillingService
         return $plan;
     }
 
-    /** Pilihan "jumlah bulan dibayar" yang sesuai siklus bayar kontrak (kelipatan siklus, maks. 12 bulan). */
+    /**
+     * Pilihan "jumlah bulan dibayar" yang sesuai siklus bayar kontrak (kelipatan siklus, maks. 12 bulan),
+     * dibatasi sisa bulan kontrak yang belum dibayar. Contoh: sisa kontrak 5 bulan dengan siklus bulanan
+     * → [1, 2, 3, 5]; penghuni tidak bisa membayar 6 bulan untuk masa yang tidak lagi ia tempati.
+     *
+     * @return array<int, int>
+     */
     public function monthOptionsFor(Rental $rental): array
     {
         $cycle = max(1, (int) $rental->billing_cycle);
+        $options = $cycle === 1 ? [1, 2, 3, 6, 12] : range($cycle, 12, $cycle);
+        $remaining = $this->remainingContractMonths($rental);
 
-        return $cycle === 1 ? [1, 2, 3, 6, 12] : range($cycle, 12, $cycle);
+        if ($remaining === null) {
+            return $options;
+        }
+
+        $options = array_values(array_filter($options, fn (int $months) => $months <= $remaining));
+
+        // Sisa kontrak yang bukan kelipatan siklus tetap bisa dilunasi sekaligus (mis. sisa 5 bulan).
+        if ($remaining > 0 && $remaining <= 12 && ! in_array($remaining, $options, true)) {
+            $options[] = $remaining;
+        }
+
+        sort($options);
+
+        return $options;
+    }
+
+    /**
+     * Jumlah bulan sewa yang masih harus dibayar sampai akhir kontrak: dari tagihan sewa tertunggak paling lama
+     * (atau bulan tagihan berikutnya bila semua lunas) sampai bulan berakhirnya kontrak.
+     * Null bila kontrak tanpa tanggal akhir.
+     */
+    public function remainingContractMonths(Rental $rental): ?int
+    {
+        if (! $rental->end_date) {
+            return null;
+        }
+
+        $oldestUnpaid = Invoice::rent()
+            ->where('rental_id', $rental->id)
+            ->whereIn('status', ['unpaid', 'overdue'])
+            ->orderBy('billing_month')
+            ->first();
+
+        $from = $oldestUnpaid ? $oldestUnpaid->billing_month->copy()->startOfMonth() : $this->nextBillingMonth($rental);
+        $endMonth = $rental->end_date->copy()->startOfMonth();
+
+        if ($from->greaterThan($endMonth)) {
+            return 0;
+        }
+
+        return (int) $from->diffInMonths($endMonth) + 1;
+    }
+
+    /**
+     * Siklus bayar yang masih boleh dipilih untuk kontrak yang sedang berjalan (dipakai saat admin mengubah siklus):
+     * tidak boleh melebihi sisa bulan kontrak.
+     *
+     * @return array<int, string>
+     */
+    public function cycleOptionsFor(Rental $rental): array
+    {
+        if (! $rental->end_date) {
+            return Rental::cyclesFor(null);
+        }
+
+        $endMonth = $rental->end_date->copy()->startOfMonth();
+        $next = $this->nextBillingMonth($rental);
+        $remaining = $next->greaterThan($endMonth) ? 0 : (int) $next->diffInMonths($endMonth) + 1;
+
+        return Rental::cyclesFor(max(1, $remaining));
+    }
+
+    /**
+     * Penyesuaian denda oleh admin untuk kasus khusus (mis. keterlambatan karena kesalahan sistem/bank).
+     * Nilai yang disesuaikan dikunci sehingga tidak dihitung ulang otomatis, dan alasannya tercatat.
+     */
+    public function adjustLateFee(Invoice $invoice, float $lateFee, string $note): Invoice
+    {
+        $invoice->update([
+            'late_fee' => round(max(0, $lateFee), 2),
+            'late_fee_adjusted' => true,
+            'late_fee_note' => $note,
+        ]);
+
+        return $invoice;
     }
 
     /**
@@ -408,7 +490,7 @@ class BillingService
         return max(1, $period);
     }
 
-    private function nextBillingMonth(Rental $rental): Carbon
+    public function nextBillingMonth(Rental $rental): Carbon
     {
         $last = Invoice::rent()->where('rental_id', $rental->id)->orderByDesc('billing_month')->first();
 

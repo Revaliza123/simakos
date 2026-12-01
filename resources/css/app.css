@@ -2180,3 +2180,18 @@ td .facility-chips { margin-top: 8px }
 @media (max-width: 760px) { .media-gallery { grid-template-columns: 1fr } }
 .media-gallery > a img, .media-gallery > video { aspect-ratio: 4 / 3; height: auto; max-height: none }
 .media-gallery.single > a img, .media-gallery.single > video { aspect-ratio: auto; max-height: 480px }
+
+/* ---- Revisi sidang UAS: booking (Dipesan), rincian biaya check-in, pindah kamar, denda, bukti bayar ---- */
+.status-badge.reserved { color: #6d28d9; background: #f5f3ff }
+.room-visual .status-badge.reserved { background: #ffffffe8 }
+.field-hint { display: block; margin-top: 4px; color: var(--muted); font-size: 11px; font-weight: 500 }
+.rental-summary { grid-column: 1 / -1; border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; background: var(--blue-soft); line-height: 1.8 }
+.rental-summary > b { display: block; margin-bottom: 4px }
+.rental-summary .empty-note { margin: 0 }
+.detail-subform { margin-top: 14px; padding: 14px 16px; border: 1px dashed var(--line); border-radius: 12px }
+.detail-subform summary { cursor: pointer; font-weight: 600 }
+.detail-subform form { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; margin-top: 12px; align-items: end }
+.detail-subform form .form-actions { grid-column: 1 / -1; margin: 0 }
+.late-fee-form { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px }
+.late-fee-form input { height: 30px; width: 120px; font-size: 11px }
+.late-fee-form input[name="late_fee_note"] { width: 180px }

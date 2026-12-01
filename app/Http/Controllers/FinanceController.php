@@ -232,6 +232,31 @@ class FinanceController extends Controller
         return back()->with('status', 'Pembayaran ditolak. Penghuni dapat mengunggah ulang bukti yang sah.');
     }
 
+    /**
+     * Kasus khusus: admin menghapus atau mengurangi denda keterlambatan (mis. telat karena gangguan bank)
+     * dengan alasan yang tercatat. Denda yang disesuaikan tidak lagi dihitung ulang otomatis.
+     */
+    public function adjustLateFee(Request $request, Invoice $invoice): RedirectResponse
+    {
+        abort_unless(in_array($invoice->status, ['unpaid', 'overdue', 'pending'], true), 422, 'Tagihan sudah lunas.');
+        abort_unless($invoice->isRent(), 422, 'Tagihan lain tidak dikenai denda.');
+
+        $current = max((float) $invoice->late_fee, $invoice->calculateLateFee());
+
+        $validated = $request->validate([
+            'late_fee' => ['required', 'numeric', 'min:0', 'max:'.$current],
+            'late_fee_note' => ['required', 'string', 'min:5', 'max:255'],
+        ], [
+            'late_fee.max' => 'Denda baru tidak boleh lebih besar dari denda saat ini ('.rupiah($current).').',
+            'late_fee_note.required' => 'Alasan penyesuaian denda wajib diisi.',
+            'late_fee_note.min' => 'Alasan penyesuaian denda minimal 5 karakter.',
+        ]);
+
+        $this->billing->adjustLateFee($invoice, (float) $validated['late_fee'], $validated['late_fee_note']);
+
+        return back()->with('status', "Denda {$invoice->invoice_number} disesuaikan menjadi ".rupiah((float) $validated['late_fee']).'.');
+    }
+
     public function exportBilling(Request $request): StreamedResponse
     {
         $month = $this->monthFromRequest($request);

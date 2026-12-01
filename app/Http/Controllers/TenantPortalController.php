@@ -55,6 +55,7 @@ class TenantPortalController extends Controller
             'invoices' => $this->invoicesOf($user)->with('rental.room')->orderByDesc('billing_month')->orderBy('type')->get(),
             'payable' => $payable,
             'monthOptions' => $monthOptions,
+            'remainingMonths' => $rental ? $this->billing->remainingContractMonths($rental) : null,
             // Nominal dihitung server untuk setiap kombinasi tagihan x jumlah bulan (dipakai pratinjau di form).
             'amountPreview' => $rental ? $this->amountPreview($rental, $payable, $monthOptions) : [],
             'payments' => $this->paymentsOf($user)->with('invoice')->latest('id')->get(),
@@ -76,36 +77,54 @@ class TenantPortalController extends Controller
             return back()->withErrors(['proof_image' => 'Masih ada pembayaran yang menunggu validasi admin. Tunggu hingga diverifikasi sebelum mengunggah bukti baru.']);
         }
 
+        $monthOptions = $this->billing->monthOptionsFor($rental);
+        $isCharge = Invoice::whereKey($request->integer('invoice_id'))->value('type') === 'charge';
+
         $validated = $request->validate([
             'invoice_id' => [
                 'nullable',
                 Rule::exists('invoices', 'id')->where('rental_id', $rental->id)->whereIn('status', ['unpaid', 'overdue']),
             ],
-            'total_months_paid' => ['required', 'integer', Rule::in($this->billing->monthOptionsFor($rental))],
+            // Sewa: jumlah bulan sesuai siklus bayar dan tidak melebihi sisa kontrak. Tagihan lain selalu 1 tagihan.
+            'total_months_paid' => $isCharge ? ['nullable'] : ['required', 'integer', Rule::in($monthOptions)],
+            // Identitas pengirim membantu admin mencocokkan bukti dengan mutasi rekening bila nominal transfer sama.
+            'sender_name' => ['required', 'string', 'max:100'],
+            'sender_bank' => ['nullable', 'string', 'max:50'],
             'proof_image' => ['required', 'file', 'mimes:jpg,jpeg,png', 'max:2048'],
         ], [
-            'total_months_paid.in' => 'Jumlah bulan harus sesuai siklus bayar kontrak Anda ('.$rental->billingCycleLabel().').',
+            'total_months_paid.required' => $monthOptions ? 'Pilih jumlah bulan yang dibayar.' : 'Sewa Anda sudah lunas sampai akhir kontrak.',
+            'total_months_paid.in' => 'Jumlah bulan harus sesuai siklus bayar ('.$rental->billingCycleLabel().') dan tidak melebihi sisa masa kontrak Anda.',
             'invoice_id.exists' => 'Tagihan yang dipilih tidak valid atau sudah dibayar.',
+            'sender_name.required' => 'Nama pemilik rekening pengirim wajib diisi.',
             'proof_image.required' => 'Bukti transfer wajib diunggah.',
             'proof_image.mimes' => 'Format file harus jpg, png.',
             'proof_image.max' => 'Ukuran file bukti transfer maksimal 2 MB.',
         ]);
+
+        // Satu bukti transfer hanya boleh dipakai untuk satu pembayaran (mencegah bukti yang sama dikirim dua penghuni).
+        $proofHash = hash_file('sha256', $request->file('proof_image')->getRealPath());
+        if (Payment::where('proof_hash', $proofHash)->whereIn('status', ['pending', 'approved'])->exists()) {
+            return back()->withInput()->withErrors(['proof_image' => 'Bukti transfer ini sudah pernah dikirim untuk pembayaran lain. Unggah bukti transfer milik pembayaran ini.']);
+        }
 
         $this->billing->refreshOverdue();
         $invoice = isset($validated['invoice_id']) ? Invoice::find($validated['invoice_id']) : null;
         // Tagihan lain (gas, iuran, dll.) dibayar per tagihan, bukan per bulan sewa.
         $months = $invoice && ! $invoice->isRent() ? 1 : (int) $validated['total_months_paid'];
 
-        $this->billing->recordPayment([
+        $payment = $this->billing->recordPayment([
             'rental_id' => $rental->id,
             'invoice_id' => $validated['invoice_id'] ?? null,
             'amount' => $this->amountFor($rental, $months, $validated['invoice_id'] ?? null),
             'total_months_paid' => $months,
             'payment_date' => now()->toDateString(),
             'proof_image' => $request->file('proof_image')->store('payment-proofs', 'public'),
+            'sender_name' => $validated['sender_name'],
+            'sender_bank' => $validated['sender_bank'] ?? null,
+            'proof_hash' => $proofHash,
         ]);
 
-        return redirect()->route('tenant.bills')->with('status', 'Bukti pembayaran berhasil dikirim dan menunggu validasi admin.');
+        return redirect()->route('tenant.bills')->with('status', "Bukti pembayaran berhasil dikirim dan menunggu validasi admin. Kode pembayaran Anda: {$payment->reference()}.");
     }
 
     public function complaints(Request $request): View

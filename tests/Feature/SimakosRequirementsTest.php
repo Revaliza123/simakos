@@ -52,7 +52,7 @@ class SimakosRequirementsTest extends TestCase
             'password' => 'password-aman',
             'password_confirmation' => 'password-aman',
             'room_id' => $room->id,
-            'start_date' => '2026-11-01',
+            'start_date' => '2026-11-05',
         ])->assertSessionHasNoErrors();
 
         return User::where('email', $email)->firstOrFail();
@@ -135,7 +135,7 @@ class SimakosRequirementsTest extends TestCase
         $this->post(route('tenants.store'), [
             'name' => 'Penyewa Kedua', 'email' => 'kedua@example.com',
             'password' => 'password-aman', 'password_confirmation' => 'password-aman',
-            'room_id' => $room->id, 'start_date' => '2026-11-02',
+            'room_id' => $room->id, 'start_date' => '2026-11-05',
         ])->assertSessionHasErrors('room_id');
 
         $this->assertDatabaseCount('rentals', 1);
@@ -175,7 +175,7 @@ class SimakosRequirementsTest extends TestCase
         $this->post(route('tenant.payments.store'), [
             'invoice_id' => $invoice->id,
             'total_months_paid' => 1,
-            'proof_image' => UploadedFile::fake()->image('bukti_tf.jpg')->size(500),
+            'sender_name' => 'Penghuni Uji', 'proof_image' => UploadedFile::fake()->image('bukti_tf.jpg')->size(500),
         ])->assertRedirect(route('tenant.bills'))->assertSessionHasNoErrors();
 
         $payment = Payment::sole();
@@ -192,7 +192,7 @@ class SimakosRequirementsTest extends TestCase
         $this->actingAs($tenant)->post(route('tenant.payments.store'), [
             'invoice_id' => Invoice::sole()->id,
             'total_months_paid' => 1,
-            'proof_image' => UploadedFile::fake()->create('dokumen.pdf', 100, 'application/pdf'),
+            'sender_name' => 'Penghuni Uji', 'proof_image' => UploadedFile::fake()->create('dokumen.pdf', 100, 'application/pdf'),
         ])->assertSessionHasErrors(['proof_image' => 'Format file harus jpg, png.']);
 
         $this->assertDatabaseCount('payments', 0);
@@ -205,7 +205,7 @@ class SimakosRequirementsTest extends TestCase
         $this->actingAs($tenant)->post(route('tenant.payments.store'), [
             'total_months_paid' => 3,
             'amount' => 1, // diabaikan: nominal dihitung server
-            'proof_image' => UploadedFile::fake()->image('bukti.png'),
+            'sender_name' => 'Penghuni Uji', 'proof_image' => UploadedFile::fake()->image('bukti.png'),
         ])->assertSessionHasNoErrors();
 
         $this->assertEquals(4500000, Payment::sole()->amount);
@@ -216,12 +216,12 @@ class SimakosRequirementsTest extends TestCase
         $tenant = $this->checkIn($this->room());
         $invoice = Invoice::sole();
         $this->actingAs($tenant)->post(route('tenant.payments.store'), [
-            'invoice_id' => $invoice->id, 'total_months_paid' => 1, 'proof_image' => UploadedFile::fake()->image('a.jpg'),
+            'invoice_id' => $invoice->id, 'total_months_paid' => 1, 'sender_name' => 'Penghuni Uji', 'proof_image' => UploadedFile::fake()->image('a.jpg'),
         ]);
 
         // Selama masih pending, unggahan kedua ditahan.
         $this->post(route('tenant.payments.store'), [
-            'invoice_id' => $invoice->id, 'total_months_paid' => 1, 'proof_image' => UploadedFile::fake()->image('b.jpg'),
+            'invoice_id' => $invoice->id, 'total_months_paid' => 1, 'sender_name' => 'Penghuni Uji', 'proof_image' => UploadedFile::fake()->image('b.jpg'),
         ])->assertSessionHasErrors('proof_image');
 
         $payment = Payment::sole();
@@ -232,7 +232,7 @@ class SimakosRequirementsTest extends TestCase
 
         $this->actingAs($tenant)->get(route('tenant.bills'))->assertSee('Nominal transfer kurang');
         $this->post(route('tenant.payments.store'), [
-            'invoice_id' => $invoice->id, 'total_months_paid' => 1, 'proof_image' => UploadedFile::fake()->image('c.jpg'),
+            'invoice_id' => $invoice->id, 'total_months_paid' => 1, 'sender_name' => 'Penghuni Uji', 'proof_image' => UploadedFile::fake()->image('c.jpg'),
         ])->assertSessionHasNoErrors();
 
         $second = Payment::where('status', 'pending')->sole();
@@ -344,7 +344,7 @@ class SimakosRequirementsTest extends TestCase
 
         // Membayar tagihan milik penghuni lain ditolak.
         $this->post(route('tenant.payments.store'), [
-            'invoice_id' => $bobInvoice->id, 'total_months_paid' => 1, 'proof_image' => UploadedFile::fake()->image('x.jpg'),
+            'invoice_id' => $bobInvoice->id, 'total_months_paid' => 1, 'sender_name' => 'Penghuni Uji', 'proof_image' => UploadedFile::fake()->image('x.jpg'),
         ])->assertSessionHasErrors('invoice_id');
 
         // TC-UC01-01: akses langsung URL /admin/dashboard oleh Tenant ditolak RoleMiddleware.

@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\Rental;
 use App\Models\Room;
+use App\Models\RoomTransfer;
 use App\Models\User;
 use App\Services\BillingService;
 use Illuminate\Http\RedirectResponse;
@@ -18,6 +19,7 @@ use Illuminate\View\View;
  * UC-03 Kelola Penyewaan Kamar (FR-03, BR-02).
  * Check-in mengunci status kamar menjadi Occupied, check-out mengembalikannya ke Available,
  * dan seluruh riwayat penyewaan tetap tersimpan di tabel rentals.
+ * Check-in dengan tanggal mulai ke depan = booking: kamar langsung dikunci dan tampil "Dipesan".
  */
 class RentalController extends Controller
 {
@@ -60,14 +62,15 @@ class RentalController extends Controller
         $validated = $request->validate([
             'user_id' => ['required', 'exists:users,id'],
             ...$this->rentalRules(),
-        ]);
+        ], $this->rentalMessages());
 
         abort_unless(User::whereKey($validated['user_id'])->where('role', 'tenant')->exists(), 422, 'Akun yang dipilih bukan penghuni.');
 
         $rental = $this->checkIn(fn () => (int) $validated['user_id'], $validated);
 
-        return redirect()->route('rentals.index')
-            ->with('status', "Check-in berhasil. Kamar {$rental->room->room_number} kini berstatus Terisi.");
+        return redirect()->route('rentals.index')->with('status', $rental->isUpcoming()
+            ? "Booking tersimpan. Kamar {$rental->room->room_number} dikunci (Dipesan) dan mulai ditempati {$rental->start_date->translatedFormat('d M Y')}."
+            : "Check-in berhasil. Kamar {$rental->room->room_number} kini berstatus Terisi.");
     }
 
     /** Daftarkan akun penghuni baru sekaligus check-in (BPMN-TOBE-02 langkah 2). */
@@ -89,7 +92,7 @@ class RentalController extends Controller
             'emergency_contact' => ['nullable', 'string', 'max:100'],
             'password' => ['required', 'string', 'min:8', 'confirmed'],
             ...$this->rentalRules(),
-        ]);
+        ], $this->rentalMessages());
 
         $rental = $this->checkIn(fn () => User::create([
             'name' => $validated['name'],
@@ -100,14 +103,27 @@ class RentalController extends Controller
             'role' => 'tenant',
         ])->id, $validated);
 
-        return redirect()->route('rentals.index')
-            ->with('status', "Penghuni {$validated['name']} terdaftar dan menempati Kamar {$rental->room->room_number}.");
+        return redirect()->route('rentals.index')->with('status', $rental->isUpcoming()
+            ? "Penghuni {$validated['name']} terdaftar. Kamar {$rental->room->room_number} dipesan mulai {$rental->start_date->translatedFormat('d M Y')}."
+            : "Penghuni {$validated['name']} terdaftar dan menempati Kamar {$rental->room->room_number}.");
     }
 
     public function checkout(Request $request, Rental $rental): RedirectResponse
     {
         if ($rental->status !== 'active') {
             return back()->withErrors(['rental' => 'Kontrak sewa ini sudah tidak aktif.']);
+        }
+
+        // Booking yang belum mulai ditempati dibatalkan, bukan di-check-out.
+        if ($rental->isUpcoming()) {
+            DB::transaction(function () use ($rental): void {
+                $rental->update(['status' => 'cancelled']);
+                // Tagihan booking yang belum dibayar ikut dibatalkan; tagihan yang sudah dibayar/menunggu validasi tetap tercatat.
+                $rental->invoices()->whereIn('status', ['unpaid', 'overdue'])->whereDoesntHave('payments')->delete();
+                $rental->room()->update(['status' => 'available']);
+            });
+
+            return back()->with('status', "Booking {$rental->user?->name} dibatalkan. Kamar {$rental->room->room_number} kembali Tersedia.");
         }
 
         $validated = $request->validate([
@@ -135,19 +151,96 @@ class RentalController extends Controller
     {
         abort_unless($rental->status === 'active', 422, 'Kontrak sudah tidak aktif.');
 
-        $validated = $request->validate(['billing_cycle' => ['required', Rule::in(array_keys(Rental::BILLING_CYCLES))]]);
+        // Siklus bayar tidak boleh melebihi sisa masa kontrak (mis. sisa 5 bulan tidak bisa per 6 bulan).
+        $allowed = $this->billing->cycleOptionsFor($rental);
+        $validated = $request->validate(
+            ['billing_cycle' => ['required', Rule::in(array_keys($allowed))]],
+            ['billing_cycle.in' => $rental->end_date
+                ? 'Siklus bayar melebihi sisa masa kontrak. Pilihan yang tersedia: '.implode(', ', $allowed).'.'
+                : 'Kontrak tanpa tanggal akhir hanya dapat dibayar bulanan. Tetapkan durasi kontrak terlebih dahulu.'],
+        );
         $rental->update($validated);
 
         return back()->with('status', "Siklus bayar {$rental->user?->name} diubah menjadi {$rental->billingCycleLabel()}. Berlaku untuk tagihan berikutnya.");
+    }
+
+    /**
+     * Pindah kamar di tengah masa sewa (mis. kamar lama bocor/AC rusak). SOP umum memang tidak mengizinkan,
+     * tetapi admin tetap harus bisa menangani kasus khusus ini tanpa mengakali data.
+     * Kontrak, tagihan, dan riwayat pembayaran tetap melekat pada penghuni; tagihan berikutnya memakai tarif kamar baru.
+     */
+    public function transferRoom(Request $request, Rental $rental): RedirectResponse
+    {
+        abort_unless($rental->status === 'active', 422, 'Kontrak sudah tidak aktif.');
+
+        $validated = $request->validate([
+            'to_room_id' => ['required', 'exists:rooms,id', Rule::notIn([$rental->room_id])],
+            'reason' => ['required', 'string', 'min:5', 'max:255'],
+            'old_room_status' => ['required', Rule::in(['available', 'maintenance'])],
+        ], [
+            'to_room_id.required' => 'Pilih kamar tujuan.',
+            'to_room_id.not_in' => 'Kamar tujuan harus berbeda dari kamar saat ini.',
+            'reason.required' => 'Alasan pindah kamar wajib diisi.',
+            'reason.min' => 'Alasan pindah kamar minimal 5 karakter.',
+        ]);
+
+        $from = $rental->room;
+
+        $to = DB::transaction(function () use ($rental, $validated, $request): Room {
+            $to = Room::whereKey($validated['to_room_id'])->lockForUpdate()->first();
+
+            if ($to->status !== 'available' || $to->rentals()->where('status', 'active')->exists()) {
+                throw ValidationException::withMessages(['to_room_id' => 'Kamar tujuan sudah terisi atau sedang tidak tersedia.']);
+            }
+
+            RoomTransfer::create([
+                'rental_id' => $rental->id,
+                'from_room_id' => $rental->room_id,
+                'to_room_id' => $to->id,
+                'transfer_date' => now()->toDateString(),
+                'reason' => $validated['reason'],
+                'created_by' => $request->user()->id,
+            ]);
+
+            Room::whereKey($rental->room_id)->update(['status' => $validated['old_room_status']]);
+            $rental->update(['room_id' => $to->id]);
+            $to->update(['status' => 'occupied']);
+
+            return $to;
+        });
+
+        return redirect()->route('rooms.show', $to)->with('status',
+            "{$rental->user?->name} dipindahkan dari Kamar {$from->room_number} ke Kamar {$to->room_number}. Kamar {$from->room_number} kini berstatus ".Room::STATUS_LABELS[$validated['old_room_status']].'.');
     }
 
     private function rentalRules(): array
     {
         return [
             'room_id' => ['required', 'exists:rooms,id'],
-            'start_date' => ['required', 'date'],
-            'duration_months' => ['nullable', 'integer', 'min:1', 'max:60'],
-            'billing_cycle' => ['nullable', Rule::in(array_keys(Rental::BILLING_CYCLES))],
+            // Tanggal mulai tidak boleh mundur; tanggal ke depan = booking (kamar dikunci sejak sekarang).
+            'start_date' => ['required', 'date', 'after_or_equal:today'],
+            'duration_months' => ['nullable', 'integer', Rule::in(Rental::DURATIONS)],
+            'billing_cycle' => [
+                'nullable',
+                Rule::in(array_keys(Rental::BILLING_CYCLES)),
+                // Pilih durasi dulu (cakupan besar), baru siklus bayar yang sesuai: siklus tidak boleh melebihi durasi.
+                function (string $attribute, mixed $value, \Closure $fail): void {
+                    $duration = request()->integer('duration_months') ?: null;
+                    if ($value && ! array_key_exists((int) $value, Rental::cyclesFor($duration))) {
+                        $fail($duration
+                            ? "Siklus bayar tidak boleh melebihi durasi sewa ({$duration} bulan)."
+                            : 'Sewa tanpa durasi hanya dapat dibayar bulanan. Pilih durasi sewa untuk siklus 3/6/12 bulan.');
+                    }
+                },
+            ],
+        ];
+    }
+
+    private function rentalMessages(): array
+    {
+        return [
+            'start_date.after_or_equal' => 'Tanggal mulai sewa tidak boleh sebelum hari ini.',
+            'duration_months.in' => 'Durasi sewa tidak valid.',
         ];
     }
 

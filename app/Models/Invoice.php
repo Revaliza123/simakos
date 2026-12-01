@@ -26,7 +26,7 @@ class Invoice extends Model
         'charge' => 'Tagihan lain',
     ];
 
-    protected $fillable = ['invoice_number', 'rental_id', 'type', 'charge_id', 'title', 'billing_month', 'period_months', 'due_date', 'amount', 'late_fee', 'status', 'paid_at'];
+    protected $fillable = ['invoice_number', 'rental_id', 'type', 'charge_id', 'title', 'billing_month', 'period_months', 'due_date', 'amount', 'late_fee', 'late_fee_adjusted', 'late_fee_note', 'status', 'paid_at'];
 
     protected function casts(): array
     {
@@ -36,6 +36,7 @@ class Invoice extends Model
             'paid_at' => 'date',
             'amount' => 'decimal:2',
             'late_fee' => 'decimal:2',
+            'late_fee_adjusted' => 'boolean',
             'period_months' => 'integer',
         ];
     }
@@ -124,6 +125,11 @@ class Invoice extends Model
      */
     public function calculateLateFee(?CarbonInterface $at = null): float
     {
+        // Denda yang sudah disesuaikan/dihapus admin (kasus khusus) tidak dihitung ulang otomatis.
+        if ($this->late_fee_adjusted) {
+            return round((float) $this->late_fee, 2);
+        }
+
         $days = $this->daysOverdue($at);
 
         // Denda keterlambatan hanya berlaku untuk sewa kamar, bukan tagihan lain.
