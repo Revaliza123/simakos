@@ -1181,6 +1181,11 @@ label {
     font: 600 11px Inter, sans-serif
 }
 
+/* Label di dalam grid form tetap rapat ke atas walau kolom sebelahnya lebih tinggi (mis. ada field-hint). */
+.form-grid > label {
+    align-content: start
+}
+
 input,
 select {
     width: 100%;
